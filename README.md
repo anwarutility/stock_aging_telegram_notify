@@ -15,3 +15,13 @@ Modul Odoo 16 untuk mengirimkan laporan stok internal berumur lama (> 6 bulan da
 2. Buka **Inventory → Configuration → Settings** → bagian **Notifikasi Telegram Stock Aging**.
 3. Isi **Telegram Bot Token** dan **Telegram Chat ID** (ID user atau ID grup Telegram).
 4. Klik **Save**, lalu klik **Test Kirim (> 1 Tahun) ke Telegram** untuk uji coba.
+
+## Deployment & Upgrade per Instansi
+Modul ini dipasang di dua instansi Odoo dengan database berbeda:
+
+| Server / Instansi | Database | Perintah Upgrade |
+|---|---|---|
+| **AGI** (Production PT Aston Graphindo Indonesia) | `agi` | `sudo -u odoo odoo --config /etc/odoo/odoo.conf -d agi -u stock_aging_telegram_notify --stop-after-init` |
+| **ASN** | `based` | `sudo -u odoo odoo --config /etc/odoo/odoo.conf -d based -u stock_aging_telegram_notify --stop-after-init` |
+
+Pastikan menjalankan upgrade pada database sesuai instansi (`-d agi` di server AGI, atau `-d based` di server ASN), lalu restart service Odoo (`sudo systemctl restart odoo`).
