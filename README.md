@@ -8,7 +8,7 @@ Modul Odoo 16 untuk mengirimkan laporan stok internal berumur lama (> 6 bulan da
 - Konfigurasi langsung di **Inventory → Configuration → Settings** (Bot Token, Chat ID, batas bulan, filter kode produk).
 - Tombol **Test Kirim (> 1 Tahun) ke Telegram** di Settings.
 - Scheduled Action (`ir.cron`) otomatis setiap awal bulan (tanggal 1 pukul 08:00 WIB).
-- Otomatis memecah pesan jika > 4096 karakter dan melampirkan file CSV jika item > 25 per kategori.
+- Otomatis memecah pesan jika > 4096 karakter dan melampirkan file Excel (`.xlsx`) lengkap dengan kolom **HPP Satuan** dan **Total Nilai HPP**.
 
 ## Instalasi & Konfigurasi
 1. Salin modul `stock_aging_telegram_notify` ke folder `custom-addons` Odoo 16 dan install modul.

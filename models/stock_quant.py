@@ -1,7 +1,6 @@
 # Copyright 2026 PT Aston Graphindo Indonesia
 # License LGPL-3.0 or later (https://www.gnu.org/licenses/lgpl-3.0)
 
-import csv
 import html
 import io
 import logging
@@ -12,7 +11,13 @@ try:
 except ImportError:
     requests = None
 
+try:
+    import xlsxwriter
+except ImportError:
+    xlsxwriter = None
+
 from odoo import api, fields, models
+from odoo.exceptions import UserError
 
 _logger = logging.getLogger(__name__)
 
@@ -120,7 +125,7 @@ class StockQuant(models.Model):
                 lines.append(self._format_quant_line(q))
             if len(quants_critical) > MAX_LINES_PER_SECTION:
                 lines.append(
-                    f"<i>...dan {len(quants_critical) - MAX_LINES_PER_SECTION} item lainnya (lihat lampiran CSV).</i>"
+                    f"<i>...dan {len(quants_critical) - MAX_LINES_PER_SECTION} item lainnya (lihat lampiran Excel).</i>"
                 )
             lines.append("")
 
@@ -132,17 +137,55 @@ class StockQuant(models.Model):
                 lines.append(self._format_quant_line(q))
             if len(quants_warning) > MAX_LINES_PER_SECTION:
                 lines.append(
-                    f"<i>...dan {len(quants_warning) - MAX_LINES_PER_SECTION} item lainnya (lihat lampiran CSV).</i>"
+                    f"<i>...dan {len(quants_warning) - MAX_LINES_PER_SECTION} item lainnya (lihat lampiran Excel).</i>"
                 )
             lines.append("")
 
         return "\n".join(lines).strip()
 
     @api.model
-    def _build_aging_csv(self, quants_critical, quants_warning, critical_months, warn_months):
-        buf = io.StringIO()
-        writer = csv.writer(buf)
-        writer.writerow([
+    def _build_aging_xlsx(self, quants_critical, quants_warning, critical_months, warn_months):
+        if xlsxwriter is None:
+            raise UserError("Library python 'xlsxwriter' tidak tersedia di server.")
+        buf = io.BytesIO()
+        workbook = xlsxwriter.Workbook(buf, {"in_memory": True})
+        ws = workbook.add_worksheet("Stock Aging")
+
+        header_fmt = workbook.add_format({
+            "bold": True,
+            "font_color": "#FFFFFF",
+            "bg_color": "#1F4E78",
+            "border": 1,
+            "align": "center",
+            "valign": "vcenter",
+        })
+        text_fmt = workbook.add_format({"border": 1, "valign": "vcenter"})
+        qty_fmt = workbook.add_format({"border": 1, "num_format": "#,##0.##", "valign": "vcenter"})
+        money_fmt = workbook.add_format({"border": 1, "num_format": "#,##0", "valign": "vcenter"})
+        int_fmt = workbook.add_format({"border": 1, "num_format": "#,##0", "align": "right", "valign": "vcenter"})
+        total_label_fmt = workbook.add_format({
+            "bold": True,
+            "bg_color": "#D9E1F2",
+            "border": 1,
+            "align": "right",
+            "valign": "vcenter",
+        })
+        total_qty_fmt = workbook.add_format({
+            "bold": True,
+            "bg_color": "#D9E1F2",
+            "border": 1,
+            "num_format": "#,##0.##",
+            "valign": "vcenter",
+        })
+        total_money_fmt = workbook.add_format({
+            "bold": True,
+            "bg_color": "#D9E1F2",
+            "border": 1,
+            "num_format": "#,##0",
+            "valign": "vcenter",
+        })
+
+        headers = [
             "Kategori Umur",
             "Kode Produk",
             "Nama Produk",
@@ -150,29 +193,66 @@ class StockQuant(models.Model):
             "Lokasi",
             "Qty",
             "Satuan",
+            "HPP Satuan",
+            "Total Nilai HPP",
             "Tanggal Masuk",
             "Umur (Hari)",
-        ])
+        ]
+        col_widths = [len(h) + 2 for h in headers]
+
+        for col, h in enumerate(headers):
+            ws.write(0, col, h, header_fmt)
+        ws.set_row(0, 24)
+        ws.freeze_panes(1, 0)
+
         now = fields.Datetime.now()
-        rows = [
+        groups = [
             (f"> {critical_months} Bulan", quants_critical),
             (f"{warn_months} - {critical_months} Bulan", quants_warning),
         ]
-        for label, quants in rows:
+
+        row_idx = 1
+        for label, quants in groups:
             for q in quants:
                 days = (now - q.in_date).days if q.in_date else 0
-                writer.writerow([
-                    label,
-                    q.product_id.default_code or "",
-                    q.product_id.name or "",
-                    q.lot_id.name or "",
-                    q.location_id.complete_name or "",
-                    q.quantity,
-                    q.product_uom_id.name or "",
-                    q.in_date.strftime("%Y-%m-%d %H:%M:%S") if q.in_date else "",
-                    days,
-                ])
-        return buf.getvalue().encode("utf-8-sig")
+                hpp = q.product_id.with_company(q.company_id).standard_price or 0.0
+                total_hpp = (q.quantity or 0.0) * hpp
+                in_date_str = q.in_date.strftime("%Y-%m-%d") if q.in_date else ""
+
+                vals = [
+                    (label, text_fmt),
+                    (q.product_id.default_code or "", text_fmt),
+                    (q.product_id.name or "", text_fmt),
+                    (q.lot_id.name or "", text_fmt),
+                    (q.location_id.complete_name or "", text_fmt),
+                    (q.quantity or 0.0, qty_fmt),
+                    (q.product_uom_id.name or "", text_fmt),
+                    (hpp, money_fmt),
+                    (total_hpp, money_fmt),
+                    (in_date_str, text_fmt),
+                    (days, int_fmt),
+                ]
+                for col, (val, fmt) in enumerate(vals):
+                    ws.write(row_idx, col, val, fmt)
+                    display_len = len(f"{val:,.0f}" if isinstance(val, (int, float)) else str(val)) + 2
+                    if display_len > col_widths[col]:
+                        col_widths[col] = min(display_len, 45)
+                row_idx += 1
+
+        if row_idx > 1:
+            ws.merge_range(row_idx, 0, row_idx, 4, "GRAND TOTAL", total_label_fmt)
+            ws.write_formula(row_idx, 5, f"=SUM(F2:F{row_idx})", total_qty_fmt)
+            ws.write(row_idx, 6, "", total_label_fmt)
+            ws.write(row_idx, 7, "", total_label_fmt)
+            ws.write_formula(row_idx, 8, f"=SUM(I2:I{row_idx})", total_money_fmt)
+            ws.write(row_idx, 9, "", total_label_fmt)
+            ws.write(row_idx, 10, "", total_label_fmt)
+
+        for col, width in enumerate(col_widths):
+            ws.set_column(col, col, width)
+
+        workbook.close()
+        return buf.getvalue()
 
     @api.model
     def _send_telegram_message(self, token, chat_id, text):
@@ -201,7 +281,15 @@ class StockQuant(models.Model):
         return True, "OK"
 
     @api.model
-    def _send_telegram_document(self, token, chat_id, filename, content_bytes, caption=""):
+    def _send_telegram_document(
+        self,
+        token,
+        chat_id,
+        filename,
+        content_bytes,
+        caption="",
+        mime_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ):
         if requests is None:
             return False, "Library python 'requests' tidak tersedia."
         url = f"https://api.telegram.org/bot{token}/sendDocument"
@@ -209,7 +297,7 @@ class StockQuant(models.Model):
             resp = requests.post(
                 url,
                 data={"chat_id": chat_id, "caption": caption[:1024]},
-                files={"document": (filename, content_bytes, "text/csv")},
+                files={"document": (filename, content_bytes, mime_type)},
                 timeout=20,
             )
             data = resp.json() if resp.content else {}
@@ -218,8 +306,8 @@ class StockQuant(models.Model):
                 _logger.error("Telegram sendDocument error: %s", err_desc)
                 return False, f"Telegram sendDocument error: {err_desc}"
         except Exception as exc:
-            _logger.exception("Gagal kirim dokumen CSV Telegram stock aging")
-            return False, f"Gagal kirim CSV ke Telegram: {exc}"
+            _logger.exception("Gagal kirim dokumen Excel Telegram stock aging")
+            return False, f"Gagal kirim Excel ke Telegram: {exc}"
         return True, "OK"
 
     @api.model
@@ -273,22 +361,21 @@ class StockQuant(models.Model):
         if not ok:
             return False, err
 
-        if len(quants_critical) > MAX_LINES_PER_SECTION or len(quants_warning) > MAX_LINES_PER_SECTION:
-            csv_bytes = self._build_aging_csv(
-                quants_critical,
-                quants_warning,
-                cfg["critical_months"],
-                cfg["warn_months"],
-            )
-            doc_ok, doc_err = self._send_telegram_document(
-                bot_token,
-                target_chat,
-                f"stock_aging_{now.strftime('%Y%m%d')}.csv",
-                csv_bytes,
-                caption="Lampiran lengkap daftar stok aging (CSV).",
-            )
-            if not doc_ok:
-                return False, doc_err
+        xlsx_bytes = self._build_aging_xlsx(
+            quants_critical,
+            quants_warning,
+            cfg["critical_months"],
+            cfg["warn_months"],
+        )
+        doc_ok, doc_err = self._send_telegram_document(
+            bot_token,
+            target_chat,
+            f"stock_aging_{now.strftime('%Y%m%d')}.xlsx",
+            xlsx_bytes,
+            caption="Lampiran lengkap daftar stok aging + HPP (Excel).",
+        )
+        if not doc_ok:
+            return False, doc_err
 
         total = len(quants_critical) + len(quants_warning)
         return True, f"Berhasil mengirim {total} item stok aging ke Telegram."

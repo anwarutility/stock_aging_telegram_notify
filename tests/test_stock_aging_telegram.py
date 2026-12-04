@@ -24,11 +24,13 @@ class TestStockAgingTelegram(TransactionCase):
         cls.product_mx = cls.env["product.product"].create({
             "name": "Test Produk Aging & <Special>",
             "default_code": "MX-001",
+            "standard_price": 150000.0,
             "type": "product",
         })
         cls.product_ori = cls.env["product.product"].create({
             "name": "Produk ORI Aging",
             "default_code": "ORI-002",
+            "standard_price": 250000.0,
             "type": "product",
         })
         cls.product_other = cls.env["product.product"].create({
@@ -62,10 +64,19 @@ class TestStockAgingTelegram(TransactionCase):
                 send_if_empty=True,
             )
             self.assertTrue(ok, msg)
-            self.assertTrue(mock_post.called)
-            payload = mock_post.call_args.kwargs["json"]
-            self.assertEqual(payload["chat_id"], "-100123456789")
-            self.assertIn("Test Produk Aging &amp; &lt;Special&gt;", payload["text"])
-            self.assertIn("Produk ORI Aging", payload["text"])
-            self.assertNotIn("Produk Lain", payload["text"])
-            self.assertIn("12 Bulan", payload["text"])
+            self.assertEqual(mock_post.call_count, 2)
+            msg_payload = mock_post.call_args_list[0].kwargs["json"]
+            self.assertEqual(msg_payload["chat_id"], "-100123456789")
+            self.assertIn("Test Produk Aging &amp; &lt;Special&gt;", msg_payload["text"])
+            self.assertIn("Produk ORI Aging", msg_payload["text"])
+            self.assertNotIn("Produk Lain", msg_payload["text"])
+            self.assertIn("12 Bulan", msg_payload["text"])
+
+            doc_files = mock_post.call_args_list[1].kwargs["files"]
+            filename, xlsx_bytes, mime_type = doc_files["document"]
+            self.assertTrue(filename.endswith(".xlsx"))
+            self.assertTrue(xlsx_bytes.startswith(b"PK"))
+            self.assertEqual(
+                mime_type,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
